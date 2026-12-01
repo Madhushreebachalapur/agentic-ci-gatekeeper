@@ -77,20 +77,19 @@ export function AgentsPanel({ agentStatus }: AgentsPanelProps) {
           </span>
         </div>
         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1f2430] text-sky-300 border border-[#2c3344]">
-          Phase 3 Active
+          Phase 6 MVP
         </span>
       </div>
 
-      {/* Honest Phase 3 Banner */}
+      {/* Honest Phase 6 MVP Banner */}
       <div className="m-2.5 p-2.5 rounded bg-[#191d27] border border-[#2b3243] space-y-1 shrink-0">
         <div className="flex items-center gap-1.5 text-xs font-medium text-sky-300">
-          <Bug className="w-3.5 h-3.5 shrink-0 text-rose-400" />
-          <span>Multi-Agent Logic Analysis Live (Phase 3)</span>
+          <FlaskConical className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+          <span>Full Pipeline Active (Phase 6 MVP)</span>
         </div>
         <p className="text-[11px] text-slate-400 leading-relaxed">
-          Repository Context, Logic Analysis, and Reviewer agents are active.
-          Code correction, test execution, and commit gate (Phases 4–8) remain
-          future phases.
+          LLM Logic Analysis, Patch Generation & Unit Test Generation plus deterministic
+          Risk/Policy, Isolated Pytest Execution, and Commit Gate are active.
         </p>
       </div>
 
@@ -100,6 +99,15 @@ export function AgentsPanel({ agentStatus }: AgentsPanelProps) {
           const Icon = STAGE_ICONS[stage.id] ?? Bot;
           const badge = statusBadge(stage.status);
           const isRepoAgent = stage.id === "repository_context";
+
+          const isImplementedStage =
+            stage.id === "repository_context" ||
+            stage.id === "logic_analysis" ||
+            stage.id === "risk_approval" ||
+            stage.id === "code_correction" ||
+            stage.id === "unit_test_generation" ||
+            stage.id === "test_execution" ||
+            stage.id === "commit_gate";
 
           return (
             <div
@@ -116,7 +124,7 @@ export function AgentsPanel({ agentStatus }: AgentsPanelProps) {
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
                 ) : isRepoAgent && stage.status === "failed" ? (
                   <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-                ) : isRepoAgent ? (
+                ) : isImplementedStage ? (
                   <Icon className="w-3.5 h-3.5 text-sky-400" />
                 ) : (
                   <Lock className="w-3.5 h-3.5 text-slate-500" />

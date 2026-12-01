@@ -95,6 +95,57 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
 
+    # Phase 4 Risk & HITL Approval configuration (local configured identity, not auth)
+    reviewer_identity: str = "local-user"
+    hitl_max_comment_length: int = 1000
+
+    # Phase 5 Patch Generation & Safe Application limits
+    patch_max_changed_lines: int = 80
+    patch_generation_timeout_seconds: int = 60
+    patch_max_retries: int = 2
+    patch_context_margin_lines: int = 25
+
+    # Phase 6A Unit Test Generation, Safe Execution & Validation limits
+    test_generation_timeout_seconds: int = 60
+    test_generation_max_retries: int = 2
+    test_exec_timeout_seconds: int = 20
+    test_exec_total_timeout_seconds: int = 60
+    test_exec_max_output_bytes: int = 65_536
+    test_exec_max_concurrency: int = 2
+    test_exec_max_memory_mb: int = 512
+    risk_sensitive_patterns: list[str] = Field(
+        default_factory=lambda: [
+            "auth",
+            "login",
+            "logout",
+            "password",
+            "passwd",
+            "jwt",
+            "token",
+            "secret",
+            "crypto",
+            "cipher",
+            "oauth",
+            "session",
+            "permission",
+            "rbac",
+            "payment",
+            "billing",
+            "stripe",
+        ]
+    )
+    risk_critical_business_patterns: list[str] = Field(
+        default_factory=lambda: [
+            "checkout",
+            "ledger",
+            "transfer",
+            "invoice",
+            "refund",
+            "payroll",
+            "gatekeeper",
+        ]
+    )
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: str | list[str]) -> list[str]:

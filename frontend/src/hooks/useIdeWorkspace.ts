@@ -20,6 +20,12 @@ import type {
   RightPanelTab,
   SymbolDetailResponse,
   AnalysisRunResponse,
+  ApprovalDecisionType,
+  AuditEntry,
+  CommitGateReport,
+  PatchProposal,
+  TestProposal,
+  ValidationRun,
 } from "../types/ide";
 import { getDefaultSettings } from "../utils/formatters";
 import { useBackendSocket } from "./useBackendSocket";
@@ -99,6 +105,41 @@ export function useIdeWorkspace() {
   const [analysisRun, setAnalysisRun] = useState<AnalysisRunResponse | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+
+  // Phase 4 State
+  const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [decisionLoadingId, setDecisionLoadingId] = useState<string | null>(null);
+  const [decisionFeedback, setDecisionFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+
+  // Phase 5 State
+  const [patchesByFinding, setPatchesByFinding] = useState<Record<string, PatchProposal>>({});
+  const [patchLoadingFindingId, setPatchLoadingFindingId] = useState<string | null>(null);
+  const [activeReviewPatchId, setActiveReviewPatchId] = useState<string | null>(null);
+  const [patchActionLoading, setPatchActionLoading] = useState(false);
+  const [patchFeedback, setPatchFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+
+  // Phase 6 MVP State
+  const [testProposalsByFinding, setTestProposalsByFinding] = useState<
+    Record<string, TestProposal>
+  >({});
+  const [testLoadingFindingId, setTestLoadingFindingId] = useState<string | null>(null);
+  const [activeReviewTestId, setActiveReviewTestId] = useState<string | null>(null);
+  const [testActionLoading, setTestActionLoading] = useState(false);
+  const [testFeedback, setTestFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+  const [validationRuns, setValidationRuns] = useState<ValidationRun[]>([]);
+  const [validationLoading, setValidationLoading] = useState(false);
+  const [commitGateReport, setCommitGateReport] = useState<CommitGateReport | null>(null);
+  const [gateLoading, setGateLoading] = useState(false);
 
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("agents");
 
@@ -312,8 +353,35 @@ export function useIdeWorkspace() {
       if (completedRunId) {
         void (async () => {
           try {
-            const fullRun = await api.getAnalysisRun(completedRunId);
+            const [fullRun, auditRes] = await Promise.all([
+              api.getAnalysisRun(completedRunId),
+              api.getAuditHistory({ runId: completedRunId, limit: 100 }),
+            ]);
             setAnalysisRun(fullRun);
+            setAuditEntries(auditRes.entries);
+          } catch {
+            // Handled
+          }
+        })();
+      }
+    } else if (payload.type === "risk_assessment_completed") {
+      appendLog("info", "Risk Engine", `Risk & policy assessment finished for run ${payload.run_id ?? ""}.`);
+    } else if (payload.type === "approval_decision_recorded") {
+      appendLog(
+        "info",
+        "HITL Approval",
+        `Decision '${payload.decision}' (${payload.state}) recorded by ${payload.reviewer_identity ?? "local-user"}.`
+      );
+      const updatedRunId = payload.run_id;
+      if (updatedRunId) {
+        void (async () => {
+          try {
+            const [fullRun, auditRes] = await Promise.all([
+              api.getAnalysisRun(updatedRunId),
+              api.getAuditHistory({ runId: updatedRunId, limit: 100 }),
+            ]);
+            setAnalysisRun(fullRun);
+            setAuditEntries(auditRes.entries);
           } catch {
             // Handled
           }
@@ -323,6 +391,38 @@ export function useIdeWorkspace() {
       setAnalysisLoading(false);
       setAnalysisError("Analysis pipeline failed.");
       appendLog("error", "Analysis", "Analysis pipeline failed.");
+    } else if (payload.type === "patch_generation_started") {
+      appendLog("info", "Patch Agent", `Generating localized fix for ${payload.file_path ?? "target"}...`);
+    } else if (payload.type === "patch_generated") {
+      appendLog("success", "Patch Agent", `Patch ${payload.patch_id ?? ""} generated and validated.`);
+    } else if (payload.type === "patch_generation_failed") {
+      appendLog("error", "Patch Agent", `Patch generation failed: ${payload.error ?? "unknown error"}`);
+    } else if (payload.type === "patch_approved") {
+      appendLog("success", "Patch Review", `Patch ${payload.patch_id ?? ""} approved (not yet applied).`);
+    } else if (payload.type === "patch_rejected") {
+      appendLog("warn", "Patch Review", `Patch ${payload.patch_id ?? ""} rejected.`);
+    } else if (payload.type === "patch_applied") {
+      appendLog("success", "Patch Apply", `Patch ${payload.patch_id ?? ""} atomically applied to ${payload.file_path ?? "file"}.`);
+    } else if (payload.type === "patch_stale") {
+      appendLog("warn", "Patch Apply", `Patch ${payload.patch_id ?? ""} marked STALE because file changed on disk.`);
+    } else if (payload.type === "test_generation_started") {
+      appendLog("info", "Test Agent", `Generating pytest unit tests for finding ${payload.finding_id ?? ""}...`);
+    } else if (payload.type === "test_generated") {
+      appendLog("success", "Test Agent", `Test proposal ${payload.test_proposal_id ?? ""} generated and AST-scanned.`);
+    } else if (payload.type === "test_approved") {
+      appendLog("success", "Test Review", `Test proposal ${payload.test_proposal_id ?? ""} approved.`);
+    } else if (payload.type === "test_rejected") {
+      appendLog("warn", "Test Review", `Test proposal ${payload.test_proposal_id ?? ""} rejected.`);
+    } else if (payload.type === "test_applied") {
+      appendLog("success", "Test Apply", `Applied tests to ${payload.target_test_file ?? "test file"}.`);
+    } else if (payload.type === "validation_started") {
+      setValidationLoading(true);
+      appendLog("info", "Validation", `Running isolated pytest validation (${payload.validation_id ?? ""})...`);
+    } else if (payload.type === "validation_completed") {
+      setValidationLoading(false);
+      appendLog("success", "Validation", `Validation finished with outcome: ${payload.outcome ?? ""}`);
+    } else if (payload.type === "gate_evaluated") {
+      appendLog("info", "Commit Gate", `Commit Gate evaluated: ${payload.outcome ?? ""}`);
     }
   });
 
@@ -795,6 +895,360 @@ export function useIdeWorkspace() {
     }
   }, [analysisRun, api, appendLog]);
 
+  const refreshAuditHistory = useCallback(
+    async (runId?: string, findingId?: string) => {
+      setAuditLoading(true);
+      try {
+        const res = await api.getAuditHistory({ runId, findingId, limit: 100 });
+        setAuditEntries(res.entries);
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Failed to load audit history.";
+        appendLog("error", "Audit", msg);
+      } finally {
+        setAuditLoading(false);
+      }
+    },
+    [api, appendLog]
+  );
+
+  const submitFindingDecision = useCallback(
+    async (findingId: string, decision: ApprovalDecisionType, comment = "") => {
+      setDecisionLoadingId(findingId);
+      setDecisionFeedback(null);
+      try {
+        const record = await api.submitFindingDecision(findingId, decision, comment);
+        setDecisionFeedback({
+          type: "success",
+          message: `Decision '${record.decision}' recorded (${record.state}). No code changes applied.`,
+        });
+        appendLog(
+          "success",
+          "HITL Approval",
+          `Recorded ${record.decision} (${record.state}) for finding ${findingId}.`
+        );
+        const [fullRun, auditRes] = await Promise.all([
+          api.getAnalysisRun(record.run_id),
+          api.getAuditHistory({ runId: record.run_id, limit: 100 }),
+        ]);
+        setAnalysisRun(fullRun);
+        setAuditEntries(auditRes.entries);
+      } catch (err) {
+        const msg =
+          err instanceof ApiClientError ? err.message : "Failed to record decision.";
+        setDecisionFeedback({ type: "error", message: msg });
+        appendLog("error", "HITL Approval", msg);
+      } finally {
+        setDecisionLoadingId(null);
+      }
+    },
+    [api, appendLog]
+  );
+
+  const generatePatchForFinding = useCallback(
+    async (findingId: string, regenerate = false) => {
+      setPatchLoadingFindingId(findingId);
+      setPatchFeedback(null);
+      try {
+        const patch = await api.generatePatch(findingId, regenerate, dirtyPathsList);
+        setPatchesByFinding((prev) => ({ ...prev, [findingId]: patch }));
+        setActiveReviewPatchId(patch.patch_id);
+        setPatchFeedback({
+          type: "success",
+          message: `Patch generated (+${patch.lines_added}/-${patch.lines_removed} lines). Review diff and approve before applying.`,
+        });
+        await refreshAuditHistory(patch.run_id);
+      } catch (err) {
+        const msg =
+          err instanceof ApiClientError ? err.message : "Failed to generate patch.";
+        setDecisionFeedback({ type: "error", message: msg });
+        setPatchFeedback({ type: "error", message: msg });
+        appendLog("error", "Patch Agent", msg);
+      } finally {
+        setPatchLoadingFindingId(null);
+      }
+    },
+    [api, appendLog, dirtyPathsList, refreshAuditHistory]
+  );
+
+  const openPatchReview = useCallback((patch: PatchProposal) => {
+    setPatchesByFinding((prev) => ({ ...prev, [patch.finding_id]: patch }));
+    setActiveReviewPatchId(patch.patch_id);
+    setPatchFeedback(null);
+  }, []);
+
+  const closePatchReview = useCallback(() => {
+    setActiveReviewPatchId(null);
+    setPatchFeedback(null);
+  }, []);
+
+  const approvePatch = useCallback(
+    async (patchId: string, comment = "") => {
+      setPatchActionLoading(true);
+      setPatchFeedback(null);
+      try {
+        const updated = await api.approvePatch(patchId, comment);
+        setPatchesByFinding((prev) => ({ ...prev, [updated.finding_id]: updated }));
+        setPatchFeedback({
+          type: "success",
+          message: "Patch approved. Click 'Apply Approved Patch' to write changes to disk.",
+        });
+        await refreshAuditHistory(updated.run_id);
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Failed to approve patch.";
+        setPatchFeedback({ type: "error", message: msg });
+      } finally {
+        setPatchActionLoading(false);
+      }
+    },
+    [api, refreshAuditHistory]
+  );
+
+  const rejectPatch = useCallback(
+    async (patchId: string, comment = "") => {
+      setPatchActionLoading(true);
+      setPatchFeedback(null);
+      try {
+        const updated = await api.rejectPatch(patchId, comment);
+        setPatchesByFinding((prev) => ({ ...prev, [updated.finding_id]: updated }));
+        setPatchFeedback({
+          type: "success",
+          message: "Patch rejected. No files were modified.",
+        });
+        await refreshAuditHistory(updated.run_id);
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Failed to reject patch.";
+        setPatchFeedback({ type: "error", message: msg });
+      } finally {
+        setPatchActionLoading(false);
+      }
+    },
+    [api, refreshAuditHistory]
+  );
+
+  const applyPatch = useCallback(
+    async (patchId: string) => {
+      setPatchActionLoading(true);
+      setPatchFeedback(null);
+      try {
+        const currentPatch = Object.values(patchesByFinding).find(
+          (p) => p.patch_id === patchId
+        );
+        const updated = await api.applyPatch(
+          patchId,
+          dirtyPathsList,
+          currentPatch?.original_file_hash
+        );
+        setPatchesByFinding((prev) => ({ ...prev, [updated.finding_id]: updated }));
+        setPatchFeedback({
+          type: "success",
+          message: `Patch atomically applied to ${updated.file_path}.`,
+        });
+
+        // Reload file if open in editor tab and refresh git/change detection
+        try {
+          const fresh = await api.readFile(updated.file_path);
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.path === updated.file_path
+                ? {
+                    ...t,
+                    content: fresh.content,
+                    savedContent: fresh.content,
+                    isDirty: false,
+                    sizeBytes: fresh.size_bytes,
+                    lineCount: fresh.line_count,
+                    modifiedAt: fresh.modified_at,
+                  }
+                : t
+            )
+          );
+        } catch {
+          // Tab might not be open
+        }
+
+        await Promise.all([
+          refreshGitStatus(),
+          refreshChangeDetection(),
+          refreshAuditHistory(updated.run_id),
+        ]);
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Failed to apply patch.";
+        setPatchFeedback({ type: "error", message: msg });
+        // Refresh patch state in case it transitioned to STALE
+        try {
+          const refreshed = await api.getPatch(patchId);
+          setPatchesByFinding((prev) => ({ ...prev, [refreshed.finding_id]: refreshed }));
+        } catch {
+          // Ignore
+        }
+      } finally {
+        setPatchActionLoading(false);
+      }
+    },
+    [api, dirtyPathsList, patchesByFinding, refreshAuditHistory, refreshChangeDetection, refreshGitStatus]
+  );
+
+  const activeReviewPatch = useMemo(() => {
+    if (!activeReviewPatchId) return null;
+    return (
+      Object.values(patchesByFinding).find((p) => p.patch_id === activeReviewPatchId) ??
+      null
+    );
+  }, [activeReviewPatchId, patchesByFinding]);
+
+  // Phase 6 Actions
+  const generateTestsForFinding = useCallback(
+    async (findingId: string, patchId?: string, regenerate = false) => {
+      setTestLoadingFindingId(findingId);
+      setTestFeedback(null);
+      try {
+        const prop = await api.generateTests(findingId, patchId, regenerate);
+        setTestProposalsByFinding((prev) => ({ ...prev, [findingId]: prop }));
+        setActiveReviewTestId(prop.test_proposal_id);
+        setTestFeedback({
+          type: "success",
+          message: `Generated ${prop.test_cases.length} test(s) for ${prop.target_test_file}. Review & approve before applying.`,
+        });
+        await refreshAuditHistory(prop.run_id);
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Failed to generate tests.";
+        setDecisionFeedback({ type: "error", message: msg });
+        appendLog("error", "Test Agent", msg);
+      } finally {
+        setTestLoadingFindingId(null);
+      }
+    },
+    [api, appendLog, refreshAuditHistory]
+  );
+
+  const openTestReview = useCallback((prop: TestProposal) => {
+    setTestProposalsByFinding((prev) => ({ ...prev, [prop.finding_id]: prop }));
+    setActiveReviewTestId(prop.test_proposal_id);
+    setTestFeedback(null);
+  }, []);
+
+  const closeTestReview = useCallback(() => {
+    setActiveReviewTestId(null);
+    setTestFeedback(null);
+  }, []);
+
+  const approveTestProposal = useCallback(
+    async (testProposalId: string, comment = "") => {
+      setTestActionLoading(true);
+      setTestFeedback(null);
+      try {
+        const updated = await api.approveTestProposal(testProposalId, comment);
+        setTestProposalsByFinding((prev) => ({ ...prev, [updated.finding_id]: updated }));
+        setTestFeedback({
+          type: "success",
+          message: "Tests approved. Click 'Apply Approved Tests' to write to disk.",
+        });
+        await refreshAuditHistory(updated.run_id);
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Failed to approve tests.";
+        setTestFeedback({ type: "error", message: msg });
+      } finally {
+        setTestActionLoading(false);
+      }
+    },
+    [api, refreshAuditHistory]
+  );
+
+  const rejectTestProposal = useCallback(
+    async (testProposalId: string, comment = "") => {
+      setTestActionLoading(true);
+      setTestFeedback(null);
+      try {
+        const updated = await api.rejectTestProposal(testProposalId, comment);
+        setTestProposalsByFinding((prev) => ({ ...prev, [updated.finding_id]: updated }));
+        setTestFeedback({
+          type: "success",
+          message: "Tests rejected. No files modified.",
+        });
+        await refreshAuditHistory(updated.run_id);
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Failed to reject tests.";
+        setTestFeedback({ type: "error", message: msg });
+      } finally {
+        setTestActionLoading(false);
+      }
+    },
+    [api, refreshAuditHistory]
+  );
+
+  const applyTestProposal = useCallback(
+    async (testProposalId: string) => {
+      setTestActionLoading(true);
+      setTestFeedback(null);
+      try {
+        const updated = await api.applyTestProposal(testProposalId, dirtyPathsList);
+        setTestProposalsByFinding((prev) => ({ ...prev, [updated.finding_id]: updated }));
+        setTestFeedback({
+          type: "success",
+          message: `Tests atomically applied to ${updated.target_test_file}.`,
+        });
+        await Promise.all([
+          refreshProjectTree(),
+          refreshGitStatus(),
+          refreshAuditHistory(updated.run_id),
+        ]);
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Failed to apply tests.";
+        setTestFeedback({ type: "error", message: msg });
+      } finally {
+        setTestActionLoading(false);
+      }
+    },
+    [api, dirtyPathsList, refreshAuditHistory, refreshGitStatus, refreshProjectTree]
+  );
+
+  const runValidation = useCallback(
+    async (findingId: string, patchId?: string, testProposalId?: string) => {
+      setValidationLoading(true);
+      try {
+        const res = await api.runValidation({ findingId, patchId, testProposalId });
+        setValidationRuns((prev) => [res, ...prev]);
+        await refreshAuditHistory(res.run_id);
+        return res;
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Validation run failed.";
+        appendLog("error", "Validation", msg);
+        return null;
+      } finally {
+        setValidationLoading(false);
+      }
+    },
+    [api, appendLog, refreshAuditHistory]
+  );
+
+  const evaluateCommitGate = useCallback(
+    async (runId: string, findingId?: string) => {
+      setGateLoading(true);
+      try {
+        const report = await api.evaluateCommitGate(runId, findingId);
+        setCommitGateReport(report);
+        await refreshAuditHistory(runId);
+        return report;
+      } catch (err) {
+        const msg = err instanceof ApiClientError ? err.message : "Gate evaluation failed.";
+        appendLog("error", "Commit Gate", msg);
+        return null;
+      } finally {
+        setGateLoading(false);
+      }
+    },
+    [api, appendLog, refreshAuditHistory]
+  );
+
+  const activeReviewTest = useMemo(() => {
+    if (!activeReviewTestId) return null;
+    return (
+      Object.values(testProposalsByFinding).find(
+        (t) => t.test_proposal_id === activeReviewTestId
+      ) ?? null
+    );
+  }, [activeReviewTestId, testProposalsByFinding]);
+
   const viewGitDiff = useCallback(
     async (relPath: string, staged = false) => {
       setDiffViewer({ open: true, loading: true, error: null, data: null });
@@ -908,5 +1362,43 @@ export function useIdeWorkspace() {
     analysisError,
     runAnalysis,
     cancelAnalysis,
+    // Phase 4
+    auditEntries,
+    auditLoading,
+    refreshAuditHistory,
+    decisionLoadingId,
+    decisionFeedback,
+    setDecisionFeedback,
+    submitFindingDecision,
+    // Phase 5
+    patchesByFinding,
+    patchLoadingFindingId,
+    activeReviewPatch,
+    patchActionLoading,
+    patchFeedback,
+    generatePatchForFinding,
+    openPatchReview,
+    closePatchReview,
+    approvePatch,
+    rejectPatch,
+    applyPatch,
+    // Phase 6 MVP
+    testProposalsByFinding,
+    testLoadingFindingId,
+    activeReviewTest,
+    testActionLoading,
+    testFeedback,
+    validationRuns,
+    validationLoading,
+    commitGateReport,
+    gateLoading,
+    generateTestsForFinding,
+    openTestReview,
+    closeTestReview,
+    approveTestProposal,
+    rejectTestProposal,
+    applyTestProposal,
+    runValidation,
+    evaluateCommitGate,
   };
 }

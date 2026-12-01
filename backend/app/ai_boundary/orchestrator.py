@@ -42,25 +42,25 @@ PLANNED_AGENT_STAGES: tuple[StageDescriptor, ...] = (
     StageDescriptor(
         id=AgentStageId.CODE_CORRECTION,
         name="Code Correction",
-        phase=4,
+        phase=5,
         description="Generates reviewable minimal patches with diff inspection.",
     ),
     StageDescriptor(
         id=AgentStageId.UNIT_TEST_GENERATION,
         name="Unit Test Generation",
-        phase=5,
+        phase=6,
         description="Synthesizes targeted unit tests aligned with repository conventions.",
     ),
     StageDescriptor(
         id=AgentStageId.TEST_EXECUTION,
         name="Test Execution",
-        phase=6,
+        phase=7,
         description="Runs test suites in bounded validation loops and captures results.",
     ),
     StageDescriptor(
         id=AgentStageId.RISK_APPROVAL,
         name="Risk & Approval",
-        phase=7,
+        phase=4,
         description=(
             "Classifies risky changes (schema, auth, infra, destructive ops) "
             "for human sign-off."

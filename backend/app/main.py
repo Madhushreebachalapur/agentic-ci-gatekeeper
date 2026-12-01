@@ -8,7 +8,19 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import agents, analysis, context, files, git, health, projects, terminal, ws
+from app.api import (
+    agents,
+    analysis,
+    context,
+    files,
+    git,
+    health,
+    patches,
+    projects,
+    terminal,
+    tests_validation,
+    ws,
+)
 from app.api.dependencies import build_service_container
 from app.api.errors import register_exception_handlers
 from app.config.settings import Settings, get_settings
@@ -56,6 +68,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(agents.router, prefix=api_prefix)
     app.include_router(context.router, prefix=api_prefix)
     app.include_router(analysis.router, prefix=api_prefix)
+    app.include_router(patches.router, prefix=api_prefix)
+    app.include_router(tests_validation.router, prefix=api_prefix)
     app.include_router(ws.router)
 
     return app

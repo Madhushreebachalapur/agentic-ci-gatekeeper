@@ -60,6 +60,76 @@ def get_agent_system_status(
                 )
             )
 
+        elif stage.id == AgentStageId.CODE_CORRECTION:
+            stages.append(
+                AgentStagePlaceholder(
+                    id=stage.id.value,
+                    name=stage.name,
+                    phase=5,
+                    description=stage.description,
+                    status="idle" if provider_configured else "not_connected",
+                    status_message=(
+                        f"Ready ({provider_name.capitalize()}); "
+                        "eligibility-gated patch generation & atomic apply"
+                        if provider_configured
+                        else "LLM provider not configured"
+                    ),
+                )
+            )
+
+        elif stage.id == AgentStageId.UNIT_TEST_GENERATION:
+            stages.append(
+                AgentStagePlaceholder(
+                    id=stage.id.value,
+                    name=f"{stage.name} (LLM)",
+                    phase=6,
+                    description=stage.description,
+                    status="idle" if provider_configured else "not_connected",
+                    status_message=(
+                        f"Ready ({provider_name.capitalize()}); AST-scanned pytest generation"
+                        if provider_configured
+                        else "LLM provider not configured"
+                    ),
+                )
+            )
+
+        elif stage.id == AgentStageId.TEST_EXECUTION:
+            stages.append(
+                AgentStagePlaceholder(
+                    id=stage.id.value,
+                    name=f"{stage.name} (Deterministic)",
+                    phase=6,
+                    description=stage.description,
+                    status="idle",
+                    status_message="Ready (Isolated temp-copy pytest runner)",
+                )
+            )
+
+        elif stage.id == AgentStageId.RISK_APPROVAL:
+            # Phase 4 Risk & Approval engine is deterministic (no LLM)
+            stages.append(
+                AgentStagePlaceholder(
+                    id=stage.id.value,
+                    name=f"{stage.name} (Deterministic)",
+                    phase=4,
+                    description=stage.description,
+                    status="idle",
+                    status_message="Ready (Deterministic Risk & Policy Engine)",
+                )
+            )
+
+        elif stage.id == AgentStageId.COMMIT_GATE:
+            stages.append(
+                AgentStagePlaceholder(
+                    id=stage.id.value,
+                    name=f"{stage.name} (Deterministic)",
+                    phase=6,
+                    description=stage.description,
+                    status="idle",
+                    status_message="Ready (Evidence-backed release gate; read-only)",
+                )
+            )
+
         else:
             stages.append(
                 AgentStagePlaceholder(
@@ -72,12 +142,12 @@ def get_agent_system_status(
             )
 
     return AgentSystemStatusResponse(
-        phase=3,
+        phase=6,
         connected=False,
         message=(
-            f"Phase 3 Multi-Agent Logic Analysis available ({provider_name})."
+            f"Phase 6 MVP active: Test Generation, Validation & Commit Gate ({provider_name})."
             if provider_configured
-            else "Phase 3 active. LLM provider is unconfigured. "
+            else "Phase 6 MVP active. LLM provider is unconfigured. "
             "Configure the selected provider in .env."
         ),
         stages=stages,

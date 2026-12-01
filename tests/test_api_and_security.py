@@ -181,16 +181,17 @@ def test_agent_status_and_websocket(client: TestClient) -> None:
     assert res.status_code == 200
     data = res.json()
     assert data["connected"] is False
-    assert data["phase"] == 3
+    assert data["phase"] == 6
     assert len(data["stages"]) == 7
     assert data["stages"][0]["id"] == "repository_context"
     assert data["stages"][0]["status"] == "idle"
-    assert all(s["status"] == "not_connected" for s in data["stages"][1:])
+    risk_stage = next(s for s in data["stages"] if s["id"] == "risk_approval")
+    assert risk_stage["status"] == "idle"
 
     with client.websocket_connect("/ws/status") as ws:
         msg = ws.receive_json()
         assert msg["type"] == "connection_status"
-        assert msg["phase"] == 3
+        assert msg["phase"] == 6
         assert msg["agent_system_connected"] is False
         ws.send_text("ping")
         pong = ws.receive_json()

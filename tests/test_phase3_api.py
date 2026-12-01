@@ -69,7 +69,7 @@ def test_phase3_websocket_connection_message(temp_workspace: Path, tmp_path: Pat
     with client.websocket_connect("/ws/status") as ws:
         msg = ws.receive_json()
         assert msg["type"] == "connection_status"
-        assert msg["phase"] == 3
+        assert msg["phase"] == 6
         assert msg["backend_connected"] is True
         assert msg["agent_system_connected"] is False
-        assert "Phase 3 active" in msg["message"]
+        assert "Phase 6 active" in msg["message"]

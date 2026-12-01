@@ -12,6 +12,12 @@ from app.models.finding_schemas import (
     AnalysisRunRequest,
     AnalysisRunResponse,
 )
+from app.models.risk_schemas import (
+    ApprovalRecord,
+    AuditHistoryResponse,
+    RunApprovalSummary,
+    SubmitDecisionRequest,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,4 +96,89 @@ def get_provider_status(
             else "AI analysis unavailable: provider not configured. Set OPENAI_API_KEY in .env."
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: Risk Assessment, Policy, HITL Approvals, & Append-Only Audit
+# ---------------------------------------------------------------------------
+
+
+@router.get("/run/{run_id}/risk-summary", response_model=RunApprovalSummary)
+def get_run_risk_summary(
+    run_id: str,
+    container: ServiceContainer = Depends(get_container),
+) -> RunApprovalSummary:
+    """Return real per-run risk, policy, and HITL approval counts."""
+    run = container.analysis_service.get_run(run_id)
+    if not run:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Analysis run '{run_id}' not found.",
+        )
+    return container.approval_service.get_run_summary(run_id)
+
+
+@router.get("/finding/{finding_id}/risk", response_model=dict[str, Any])
+def get_finding_risk_detail(
+    finding_id: str,
+    container: ServiceContainer = Depends(get_container),
+) -> dict[str, Any]:
+    """Return risk assessment, policy outcome, and approval record for a finding."""
+    risk_row = container.db.get_risk_assessment_row(finding_id)
+    if not risk_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Risk assessment for finding '{finding_id}' not found.",
+        )
+    approval_row = container.db.get_approval_record(finding_id)
+    return {
+        "finding_id": finding_id,
+        "risk_assessment": risk_row["assessment"],
+        "policy_decision": risk_row["policy"],
+        "approval_record": approval_row,
+    }
+
+
+@router.post("/finding/{finding_id}/decision", response_model=ApprovalRecord)
+async def submit_finding_decision(
+    finding_id: str,
+    payload: SubmitDecisionRequest,
+    container: ServiceContainer = Depends(get_container),
+) -> ApprovalRecord:
+    """Submit a HITL approval decision (Approve / Reject / Request Changes).
+
+    Records a decision only; never triggers code changes or execution.
+    Hard safety rules (BLOCK) are enforced server-side and cannot be bypassed.
+    """
+    record = container.approval_service.submit_decision(
+        finding_id=finding_id,
+        request=payload,
+    )
+    await container.ws_manager.broadcast({
+        "type": "approval_decision_recorded",
+        "run_id": record.run_id,
+        "finding_id": record.finding_id,
+        "state": record.state,
+        "decision": record.decision,
+        "reviewer_identity": record.reviewer_identity,
+        "updated_at": record.updated_at.isoformat(),
+    })
+    return record
+
+
+@router.get("/audit", response_model=AuditHistoryResponse)
+def get_audit_history(
+    run_id: str | None = None,
+    finding_id: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    container: ServiceContainer = Depends(get_container),
+) -> AuditHistoryResponse:
+    """Retrieve append-only audit trail entries, filterable by run_id and finding_id."""
+    return container.audit_service.get_history(
+        run_id=run_id,
+        finding_id=finding_id,
+        limit=limit,
+        offset=offset,
+    )
 

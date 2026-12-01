@@ -488,6 +488,113 @@ export interface Finding {
   suggested_fix_description: string;
   review_status?: ReviewVerdict | null;
   reviewer_notes: string;
+  // Phase 4 Risk & HITL fields
+  fingerprint?: string | null;
+  risk_assessment?: RiskAssessment | null;
+  policy_decision?: PolicyDecision | null;
+  approval_record?: ApprovalRecord | null;
+}
+
+export type RiskLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+export type PolicyOutcome =
+  | "ALLOW_AUTO_FIX"
+  | "REQUIRE_REVIEW"
+  | "REQUIRE_APPROVAL"
+  | "BLOCK";
+export type ApprovalDecisionType = "APPROVE" | "REJECT" | "REQUEST_CHANGES";
+export type ApprovalState =
+  | "PENDING"
+  | "APPROVED"
+  | "REJECTED"
+  | "CHANGES_REQUESTED"
+  | "BLOCKED"
+  | "NOT_APPLICABLE"
+  | "STALE";
+
+export interface FactorContribution {
+  factor_name: string;
+  points: number;
+  max_points: number;
+  evidence: string;
+  matched_rule: string;
+}
+
+export interface ImpactFlags {
+  sensitive_area: boolean;
+  database_schema: boolean;
+  infrastructure: boolean;
+  destructive_operation: boolean;
+  public_interface: boolean;
+  critical_business_logic: boolean;
+}
+
+export interface RiskAssessment {
+  finding_id: string;
+  run_id: string;
+  risk_score: number;
+  risk_level: RiskLevel;
+  rules_version: string;
+  factors: FactorContribution[];
+  impact_flags: ImpactFlags;
+  reasons: string[];
+  heuristic_disclaimer: string;
+  created_at: string;
+}
+
+export interface PolicyDecision {
+  finding_id: string;
+  outcome: PolicyOutcome;
+  reason: string;
+  hard_block: boolean;
+  hard_block_rules: string[];
+  auto_fix_eligible: boolean;
+}
+
+export interface ApprovalRecord {
+  decision_id: string;
+  finding_id: string;
+  run_id: string;
+  fingerprint: string;
+  state: ApprovalState;
+  decision?: ApprovalDecisionType | null;
+  comment: string;
+  reviewer_identity: string;
+  risk_score: number;
+  risk_level: RiskLevel;
+  policy_outcome: PolicyOutcome;
+  rules_version: string;
+  is_stale: boolean;
+  stale_reason?: string | null;
+  updated_at: string;
+}
+
+export interface RunApprovalSummary {
+  run_id: string;
+  total_findings: number;
+  by_risk_level: Record<string, number>;
+  by_policy_outcome: Record<string, number>;
+  by_approval_state: Record<string, number>;
+  pending_decisions: number;
+  blocked_count: number;
+}
+
+export interface AuditEntry {
+  audit_id: string;
+  sequence_no?: number | null;
+  event_type: string;
+  run_id: string;
+  finding_id: string;
+  actor: string;
+  rules_version: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AuditHistoryResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  entries: AuditEntry[];
 }
 
 export interface AgentExecRecord {
@@ -540,6 +647,7 @@ export interface AnalysisRunResponse {
   errors: string[];
   cost_estimate?: AnalysisCostEstimate | null;
   provider_unconfigured?: boolean;
+  run_approval_summary?: RunApprovalSummary | null;
 }
 
 export interface ProviderStatusResponse {
@@ -584,3 +692,208 @@ export interface IdeSettings {
 export type BackendConnectionState = "connected" | "connecting" | "disconnected";
 export type BottomPanelTab = "terminal" | "problems" | "output" | "tests";
 export type SidebarTab = "explorer" | "git";
+
+// Phase 5 Patch Generation & Safe Application
+export type PatchStatus =
+  | "GENERATING"
+  | "GENERATED"
+  | "PENDING_REVIEW"
+  | "APPROVED"
+  | "REJECTED"
+  | "APPLIED"
+  | "FAILED"
+  | "STALE";
+
+export interface PatchEditBlock {
+  target_start_line: number;
+  target_end_line: number;
+  original_text: string;
+  replacement_text: string;
+}
+
+export interface PatchValidationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  lines_added: number;
+  lines_removed: number;
+  syntax_checked: boolean;
+  safety_rechecked: boolean;
+}
+
+export interface PatchProposal {
+  patch_id: string;
+  finding_id: string;
+  finding_fingerprint: string;
+  run_id: string;
+  file_path: string;
+  affected_symbol?: string | null;
+  original_code: string;
+  proposed_code: string;
+  unified_diff: string;
+  lines_added: number;
+  lines_removed: number;
+  edit_blocks: PatchEditBlock[];
+  explanation: string;
+  fix_rationale: string;
+  side_effects: string;
+  signature_changed: boolean;
+  imports_changed: boolean;
+  risk_level: RiskLevel;
+  risk_score: number;
+  policy_outcome: PolicyOutcome;
+  status: PatchStatus;
+  original_file_hash: string;
+  proposed_file_hash: string;
+  resulting_file_hash?: string | null;
+  model: string;
+  provider: string;
+  prompt_version: string;
+  validation_results: PatchValidationResult;
+  flags: Record<string, boolean>;
+  reviewer_identity?: string | null;
+  approval_comment: string;
+  failure_reason?: string | null;
+  stale_reason?: string | null;
+  superseded_by?: string | null;
+  supersedes?: string | null;
+  created_at: string;
+  updated_at: string;
+  applied_at?: string | null;
+}
+
+export interface PatchListResponse {
+  patches: PatchProposal[];
+  total: number;
+}
+
+// Phase 6 MVP: Unit Test Generation, Safe Execution, Validation & Commit Gate
+export type TestProposalStatus =
+  | "GENERATING"
+  | "GENERATED"
+  | "PENDING_REVIEW"
+  | "APPROVED"
+  | "REJECTED"
+  | "APPLIED"
+  | "FAILED"
+  | "STALE";
+
+export type TestIntent = "bug_reproduction" | "expected_behavior" | "boundary";
+
+export interface GeneratedTestCase {
+  name: string;
+  intent: TestIntent;
+  description: string;
+}
+
+export interface TestSafetyFinding {
+  rule: string;
+  line?: number | null;
+  message: string;
+}
+
+export interface TestValidationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  safety_findings: TestSafetyFinding[];
+  syntax_checked: boolean;
+  exercises_target_symbol: boolean;
+  file_exists_already: boolean;
+  heuristic_disclaimer: string;
+}
+
+export interface TestProposal {
+  test_proposal_id: string;
+  finding_id: string;
+  patch_id?: string | null;
+  run_id: string;
+  source_file_path: string;
+  affected_symbol?: string | null;
+  target_test_file: string;
+  test_cases: GeneratedTestCase[];
+  test_code: string;
+  unified_diff: string;
+  coverage_notes: string;
+  existing_file_hash?: string | null;
+  proposed_file_hash: string;
+  resulting_file_hash?: string | null;
+  status: TestProposalStatus;
+  model: string;
+  provider: string;
+  prompt_version: string;
+  validation_results: TestValidationResult;
+  reviewer_identity?: string | null;
+  approval_comment: string;
+  failure_reason?: string | null;
+  stale_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+  applied_at?: string | null;
+}
+
+export interface TestCaseResult {
+  nodeid: string;
+  name: string;
+  outcome: "passed" | "failed" | "error" | "skipped";
+  duration_seconds: number;
+  message: string;
+  traceback: string;
+}
+
+export interface PytestSuiteRunResult {
+  status: "completed" | "failed" | "collection_error" | "timeout" | "internal_error" | "not_run";
+  exit_code?: number | null;
+  collected: number;
+  passed: number;
+  failed: number;
+  errors: number;
+  skipped: number;
+  duration_seconds: number;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  tests: TestCaseResult[];
+  error_message?: string | null;
+}
+
+export type ValidationOutcome = "PASS" | "FAIL" | "REGRESSION_DETECTED" | "INCONCLUSIVE" | "NOT_RUN";
+
+export interface ValidationRun {
+  validation_id: string;
+  run_id: string;
+  finding_id: string;
+  patch_id?: string | null;
+  test_proposal_id?: string | null;
+  outcome: ValidationOutcome;
+  failure_classification: string;
+  reasons: string[];
+  post_patch_targeted?: PytestSuiteRunResult | null;
+  post_patch_regression?: PytestSuiteRunResult | null;
+  new_regressions: string[];
+  tested_file_hashes: Record<string, string>;
+  created_at: string;
+  completed_at?: string | null;
+}
+
+export type GateOutcome = "READY" | "READY_WITH_WARNINGS" | "BLOCKED" | "REQUIRES_HUMAN_REVIEW";
+
+export interface GateCheckResult {
+  check_id: string;
+  name: string;
+  status: "pass" | "warn" | "fail";
+  evidence: string;
+  blocking: boolean;
+}
+
+export interface CommitGateReport {
+  gate_id: string;
+  run_id: string;
+  outcome: GateOutcome;
+  summary: string;
+  checks: GateCheckResult[];
+  blocking_reasons: string[];
+  review_reasons: string[];
+  warnings: string[];
+  evaluated_at: string;
+}

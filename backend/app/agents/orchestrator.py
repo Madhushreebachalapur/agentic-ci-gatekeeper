@@ -35,6 +35,8 @@ from app.models.finding_schemas import (
     RawFinding,
     WorkflowStatus,
 )
+from app.models.risk_schemas import RunApprovalSummary
+from app.services.approval_service import ApprovalService
 from app.services.database import DatabaseService
 
 logger = logging.getLogger(__name__)
@@ -49,11 +51,13 @@ class Phase3Orchestrator:
         logic_agent: LogicAnalysisAgent,
         db: DatabaseService,
         ws_manager: WsManager,
+        approval_service: ApprovalService | None = None,
     ) -> None:
         self.context_agent = context_agent
         self.logic_agent = logic_agent
         self.db = db
         self.ws_manager = ws_manager
+        self.approval_service = approval_service
 
     async def execute_run(
         self,
@@ -376,6 +380,88 @@ class Phase3Orchestrator:
             "stats": reviewer_record.stats,
         })
 
+        # -------------------------------------------------------------
+        # Stage 5 (Phase 4): Deterministic Risk & Policy Post-Processing
+        # -------------------------------------------------------------
+        run_approval_summary: RunApprovalSummary | None = None
+        if self.approval_service is not None:
+            t_risk = time.monotonic()
+            await self.ws_manager.broadcast({
+                "type": "agent_started",
+                "run_id": run_id,
+                "stage_id": "risk_approval",
+                "agent_name": "Risk & Policy Engine (Deterministic)",
+            })
+            risk_record = AgentExecRecord(
+                agent_id="deterministic_risk_policy_v1",
+                stage_id="risk_approval",
+                status="running",
+                started_at=datetime.now(UTC),
+            )
+            try:
+                # Save run row first so foreign keys on risk_assessments/approval_decisions succeed
+                pre_response = AnalysisRunResponse(
+                    run_id=run_id,
+                    project_root=str(project_root),
+                    scope=scope_str,
+                    status="running",
+                    started_at=started_at,
+                    summary=AnalysisSummary(
+                        status="running",
+                        provider=provider_name,
+                        model=model_name,
+                    ),
+                    findings=unique_findings,
+                    rejected_findings=rejected_findings,
+                    agent_records=agent_records,
+                    errors=errors,
+                )
+                self.db.save_analysis_run(pre_response)
+
+                run_approval_summary = self.approval_service.evaluate_findings_for_run(
+                    run_id=run_id,
+                    findings=unique_findings,
+                    artifact=context_report.artifact,
+                )
+                risk_dur = int((time.monotonic() - t_risk) * 1000)
+                risk_record.status = "completed"
+                risk_record.completed_at = datetime.now(UTC)
+                risk_record.duration_ms = risk_dur
+                risk_record.stats = {
+                    "assessed": run_approval_summary.total_findings,
+                    "blocked": run_approval_summary.blocked_count,
+                    "pending": run_approval_summary.pending_decisions,
+                }
+                agent_records.append(risk_record)
+                await self.ws_manager.broadcast({
+                    "type": "risk_assessment_completed",
+                    "run_id": run_id,
+                    "stage_id": "risk_approval",
+                    "duration_ms": risk_dur,
+                    "summary": run_approval_summary.model_dump(),
+                })
+                await self.ws_manager.broadcast({
+                    "type": "agent_completed",
+                    "run_id": run_id,
+                    "stage_id": "risk_approval",
+                    "duration_ms": risk_dur,
+                    "stats": risk_record.stats,
+                })
+            except Exception as exc:
+                risk_dur = int((time.monotonic() - t_risk) * 1000)
+                risk_record.status = "failed"
+                risk_record.completed_at = datetime.now(UTC)
+                risk_record.duration_ms = risk_dur
+                risk_record.error = str(exc)
+                agent_records.append(risk_record)
+                errors.append(f"Risk/Policy post-processing failed: {exc}")
+                await self.ws_manager.broadcast({
+                    "type": "agent_failed",
+                    "run_id": run_id,
+                    "stage_id": "risk_approval",
+                    "error": str(exc),
+                })
+
         workflow_status = "completed"
 
         return self._finalize_run(
@@ -392,6 +478,7 @@ class Phase3Orchestrator:
             provider_name=provider_name,
             model_name=model_name,
             items_retrieved=len(context_report.context_pack.related_context),
+            run_approval_summary=run_approval_summary,
         )
 
     def _finalize_run(
@@ -409,6 +496,7 @@ class Phase3Orchestrator:
         provider_name: str,
         model_name: str,
         items_retrieved: int,
+        run_approval_summary: RunApprovalSummary | None = None,
     ) -> AnalysisRunResponse:
         completed_at = datetime.now(UTC)
         duration_ms = int((time.monotonic() - start_time_monotonic) * 1000)
@@ -440,6 +528,7 @@ class Phase3Orchestrator:
             rejected_findings=rejected_findings,
             agent_records=agent_records,
             errors=errors,
+            run_approval_summary=run_approval_summary,
         )
 
         # Persist run to SQLite

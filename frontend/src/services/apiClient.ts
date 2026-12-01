@@ -11,6 +11,8 @@ import type {
   GitDiffResponse,
   GitStatusResponse,
   HealthResponse,
+  PatchListResponse,
+  PatchProposal,
   ProjectMetadata,
   ProjectTreeResponse,
   RecentProjectsResponse,
@@ -20,7 +22,14 @@ import type {
   SymbolDetailResponse,
   TerminalExecuteResponse,
   AnalysisRunResponse,
+  ApprovalDecisionType,
+  ApprovalRecord,
+  AuditHistoryResponse,
+  CommitGateReport,
   ProviderStatusResponse,
+  RunApprovalSummary,
+  TestProposal,
+  ValidationRun,
 } from "../types/ide";
 
 export class ApiClientError extends Error {
@@ -253,6 +262,191 @@ export class IdeApiClient {
 
   getProviderStatus(): Promise<ProviderStatusResponse> {
     return this.request<ProviderStatusResponse>("/analysis/provider-status");
+  }
+
+  // Phase 4 Risk, HITL Approvals, & Audit
+  getRunRiskSummary(runId: string): Promise<RunApprovalSummary> {
+    return this.request<RunApprovalSummary>(
+      `/analysis/run/${encodeURIComponent(runId)}/risk-summary`
+    );
+  }
+
+  submitFindingDecision(
+    findingId: string,
+    decision: ApprovalDecisionType,
+    comment = ""
+  ): Promise<ApprovalRecord> {
+    return this.request<ApprovalRecord>(
+      `/analysis/finding/${encodeURIComponent(findingId)}/decision`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision, comment }),
+      }
+    );
+  }
+
+  getAuditHistory(params?: {
+    runId?: string;
+    findingId?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<AuditHistoryResponse> {
+    const qs = new URLSearchParams();
+    if (params?.runId) qs.set("run_id", params.runId);
+    if (params?.findingId) qs.set("finding_id", params.findingId);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.offset) qs.set("offset", String(params.offset));
+    const q = qs.toString();
+    return this.request<AuditHistoryResponse>(`/analysis/audit${q ? `?${q}` : ""}`);
+  }
+
+  // Phase 5 Patch Generation, Diff Review, Approval & Safe Application
+  generatePatch(
+    findingId: string,
+    regenerate = false,
+    unsavedPaths: string[] = []
+  ): Promise<PatchProposal> {
+    return this.request<PatchProposal>(
+      `/analysis/finding/${encodeURIComponent(findingId)}/patch`,
+      {
+        method: "POST",
+        body: JSON.stringify({ regenerate, unsaved_paths: unsavedPaths }),
+      }
+    );
+  }
+
+  getPatch(patchId: string): Promise<PatchProposal> {
+    return this.request<PatchProposal>(
+      `/analysis/patch/${encodeURIComponent(patchId)}`
+    );
+  }
+
+  listPatches(params?: {
+    runId?: string;
+    findingId?: string;
+    patchStatus?: string;
+  }): Promise<PatchListResponse> {
+    const qs = new URLSearchParams();
+    if (params?.runId) qs.set("run_id", params.runId);
+    if (params?.findingId) qs.set("finding_id", params.findingId);
+    if (params?.patchStatus) qs.set("patch_status", params.patchStatus);
+    const q = qs.toString();
+    return this.request<PatchListResponse>(`/analysis/patches${q ? `?${q}` : ""}`);
+  }
+
+  approvePatch(patchId: string, comment = ""): Promise<PatchProposal> {
+    return this.request<PatchProposal>(
+      `/analysis/patch/${encodeURIComponent(patchId)}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify({ comment }),
+      }
+    );
+  }
+
+  rejectPatch(patchId: string, comment = ""): Promise<PatchProposal> {
+    return this.request<PatchProposal>(
+      `/analysis/patch/${encodeURIComponent(patchId)}/reject`,
+      {
+        method: "POST",
+        body: JSON.stringify({ comment }),
+      }
+    );
+  }
+
+  applyPatch(
+    patchId: string,
+    unsavedPaths: string[] = [],
+    expectedOriginalHash?: string
+  ): Promise<PatchProposal> {
+    return this.request<PatchProposal>(
+      `/analysis/patch/${encodeURIComponent(patchId)}/apply`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          unsaved_paths: unsavedPaths,
+          expected_original_hash: expectedOriginalHash ?? null,
+        }),
+      }
+    );
+  }
+
+  // Phase 6 MVP: Unit Test Generation, Safe Execution, Validation & Commit Gate
+  generateTests(
+    findingId: string,
+    patchId?: string,
+    regenerate = false
+  ): Promise<TestProposal> {
+    return this.request<TestProposal>(
+      `/analysis/finding/${encodeURIComponent(findingId)}/tests`,
+      {
+        method: "POST",
+        body: JSON.stringify({ patch_id: patchId ?? null, regenerate }),
+      }
+    );
+  }
+
+  approveTestProposal(testProposalId: string, comment = ""): Promise<TestProposal> {
+    return this.request<TestProposal>(
+      `/analysis/tests/proposal/${encodeURIComponent(testProposalId)}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify({ comment }),
+      }
+    );
+  }
+
+  rejectTestProposal(testProposalId: string, comment = ""): Promise<TestProposal> {
+    return this.request<TestProposal>(
+      `/analysis/tests/proposal/${encodeURIComponent(testProposalId)}/reject`,
+      {
+        method: "POST",
+        body: JSON.stringify({ comment }),
+      }
+    );
+  }
+
+  applyTestProposal(
+    testProposalId: string,
+    unsavedPaths: string[] = []
+  ): Promise<TestProposal> {
+    return this.request<TestProposal>(
+      `/analysis/tests/proposal/${encodeURIComponent(testProposalId)}/apply`,
+      {
+        method: "POST",
+        body: JSON.stringify({ unsaved_paths: unsavedPaths }),
+      }
+    );
+  }
+
+  runValidation(params: {
+    findingId: string;
+    patchId?: string;
+    testProposalId?: string;
+    includeRegression?: boolean;
+  }): Promise<ValidationRun> {
+    return this.request<ValidationRun>("/analysis/validation/run", {
+      method: "POST",
+      body: JSON.stringify({
+        finding_id: params.findingId,
+        patch_id: params.patchId ?? null,
+        test_proposal_id: params.testProposalId ?? null,
+        include_regression_suite: params.includeRegression ?? true,
+      }),
+    });
+  }
+
+  evaluateCommitGate(runId: string, findingId?: string): Promise<CommitGateReport> {
+    return this.request<CommitGateReport>("/analysis/gate/evaluate", {
+      method: "POST",
+      body: JSON.stringify({ run_id: runId, finding_id: findingId ?? null }),
+    });
+  }
+
+  getCommitGate(runId: string): Promise<CommitGateReport | null> {
+    return this.request<CommitGateReport | null>(
+      `/analysis/gate/${encodeURIComponent(runId)}`
+    );
   }
 }
 

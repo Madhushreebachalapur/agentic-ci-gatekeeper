@@ -10,6 +10,8 @@ import {
 import { useMemo, useState } from "react";
 import { AgentsPanel } from "../components/agents/AgentsPanel";
 import { FindingsPanel } from "../components/findings/FindingsPanel";
+import { PatchReviewModal } from "../components/findings/PatchReviewModal";
+import { TestReviewModal } from "../components/findings/TestReviewModal";
 import { ContextPackViewer } from "../components/context/ContextPackViewer";
 import { FunctionExplorerPanel } from "../components/context/FunctionExplorerPanel";
 import { RepositoryContextPanel } from "../components/context/RepositoryContextPanel";
@@ -146,11 +148,10 @@ export function IdeWorkspacePage() {
               type="button"
               data-testid="sidebar-tab-explorer"
               onClick={() => setSidebarTab("explorer")}
-              className={`flex-1 h-6 rounded text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
-                sidebarTab === "explorer"
+              className={`flex-1 h-6 rounded text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${sidebarTab === "explorer"
                 ? "bg-[#222836] text-slate-100"
                 : "text-slate-400 hover:text-slate-200"
-              }`}
+                }`}
             >
               <Files className="w-3.5 h-3.5" />
               <span>Explorer</span>
@@ -159,11 +160,10 @@ export function IdeWorkspacePage() {
               type="button"
               data-testid="sidebar-tab-git"
               onClick={() => setSidebarTab("git")}
-              className={`flex-1 h-6 rounded text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
-                sidebarTab === "git"
+              className={`flex-1 h-6 rounded text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${sidebarTab === "git"
                 ? "bg-[#222836] text-slate-100"
                 : "text-slate-400 hover:text-slate-200"
-              }`}
+                }`}
             >
               <GitBranch className="w-3.5 h-3.5" />
               <span>Git</span>
@@ -264,6 +264,19 @@ export function IdeWorkspacePage() {
               onToggleCollapse={() => setBottomCollapsed((c) => !c)}
               activeTab={bottomTab}
               onSelectTab={setBottomTab}
+              currentRun={ide.analysisRun}
+              patchesByFinding={ide.patchesByFinding}
+              testProposalsByFinding={ide.testProposalsByFinding}
+              validationRuns={ide.validationRuns}
+              validationLoading={ide.validationLoading}
+              commitGateReport={ide.commitGateReport}
+              gateLoading={ide.gateLoading}
+              onRunValidation={(findingId, patchId, testProposalId) => {
+                setBottomCollapsed(false);
+                setBottomTab("tests");
+                void ide.runValidation(findingId, patchId, testProposalId);
+              }}
+              onEvaluateGate={(runId) => void ide.evaluateCommitGate(runId)}
             />
           </div>
         </div>
@@ -290,11 +303,10 @@ export function IdeWorkspacePage() {
                   type="button"
                   data-testid={`right-tab-${tab.id}`}
                   onClick={() => ide.setRightPanelTab(tab.id)}
-                  className={`flex-1 h-6 rounded text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
-                    active
-                      ? "bg-[#222836] text-slate-100"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
+                  className={`flex-1 h-6 rounded text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${active
+                    ? "bg-[#222836] text-slate-100"
+                    : "text-slate-400 hover:text-slate-200"
+                    }`}
                 >
                   <Icon className="w-3 h-3" />
                   <span>{tab.label}</span>
@@ -314,6 +326,33 @@ export function IdeWorkspacePage() {
                 loading={ide.analysisLoading}
                 onRunAnalysis={() => void ide.runAnalysis()}
                 onRevealLine={(path, line) => void ide.openFile(path, line)}
+                onSubmitDecision={(findingId, decision, comment) =>
+                  void ide.submitFindingDecision(findingId, decision, comment)
+                }
+                decisionLoadingId={ide.decisionLoadingId}
+                decisionFeedback={ide.decisionFeedback}
+                auditEntries={ide.auditEntries}
+                auditLoading={ide.auditLoading}
+                onRefreshAudit={(runId, findingId) =>
+                  void ide.refreshAuditHistory(runId, findingId)
+                }
+                patchesByFinding={ide.patchesByFinding}
+                patchLoadingFindingId={ide.patchLoadingFindingId}
+                onGeneratePatch={(findingId, regenerate) =>
+                  void ide.generatePatchForFinding(findingId, regenerate)
+                }
+                onOpenPatchReview={(patch) => ide.openPatchReview(patch)}
+                testProposalsByFinding={ide.testProposalsByFinding}
+                testLoadingFindingId={ide.testLoadingFindingId}
+                onGenerateTests={(findingId, patchId) =>
+                  void ide.generateTestsForFinding(findingId, patchId)
+                }
+                onOpenTestReview={(prop) => ide.openTestReview(prop)}
+                onRunValidation={(findingId, patchId, testProposalId) => {
+                  setBottomCollapsed(false);
+                  setBottomTab("tests");
+                  void ide.runValidation(findingId, patchId, testProposalId);
+                }}
               />
             )}
             {ide.rightPanelTab === "context" && (
@@ -398,6 +437,41 @@ export function IdeWorkspacePage() {
         error={ide.diffViewer.error}
         data={ide.diffViewer.data}
         onClose={ide.closeDiffViewer}
+      />
+
+      <PatchReviewModal
+        patch={ide.activeReviewPatch}
+        settings={ide.settings}
+        isDirtyInEditor={
+          ide.activeReviewPatch
+            ? dirtyPaths.has(ide.activeReviewPatch.file_path)
+            : false
+        }
+        actionLoading={ide.patchActionLoading}
+        feedback={ide.patchFeedback}
+        onClose={ide.closePatchReview}
+        onApprove={(patchId, comment) => void ide.approvePatch(patchId, comment)}
+        onReject={(patchId, comment) => void ide.rejectPatch(patchId, comment)}
+        onApply={(patchId) => void ide.applyPatch(patchId)}
+        onRegenerate={(findingId) =>
+          void ide.generatePatchForFinding(findingId, true)
+        }
+      />
+
+      <TestReviewModal
+        proposal={ide.activeReviewTest}
+        settings={ide.settings}
+        isDirtyInEditor={
+          ide.activeReviewTest
+            ? dirtyPaths.has(ide.activeReviewTest.target_test_file)
+            : false
+        }
+        actionLoading={ide.testActionLoading}
+        feedback={ide.testFeedback}
+        onClose={ide.closeTestReview}
+        onApprove={(id, comment) => void ide.approveTestProposal(id, comment)}
+        onReject={(id, comment) => void ide.rejectTestProposal(id, comment)}
+        onApply={(id) => void ide.applyTestProposal(id)}
       />
     </div>
   );

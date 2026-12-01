@@ -65,7 +65,7 @@ export function TopBar({
             Agentic CI Gatekeeper
           </span>
           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1f2430] text-sky-300 border border-[#2c3344]">
-            Phase 3
+            Phase 6 MVP
           </span>
         </div>
 

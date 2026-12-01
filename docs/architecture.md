@@ -40,3 +40,15 @@ Backend (FastAPI, Modular)
 ## 3. Phase 3 Extension Point
 
 Phase 3 plugs `LogicAnalysisAgent` into `ai_boundary/orchestrator.py` and `ServiceContainer`, passing `ContextPack` (`schema_version="2.0.0"`) to a configured `BaseLLMProvider` and streaming findings via `WsManager` to the `AgentsPanel` and `Problems` tab.
+
+---
+
+## Phase 4 & Phase 5 Extensions
+
+- **Phase 4 (Risk & HITL Approvals):** Deterministic `RiskScoringEngine` (`scoring_config.py`, `risk_rules_v1.0`) and `PolicyEngine` (`ALLOW_AUTO_FIX`, `REQUIRE_REVIEW`, `REQUIRE_APPROVAL`, `BLOCK`) evaluate every finding after Phase 3 review. `ApprovalService` enforces HITL transitions and `AuditService` records append-only events in SQLite.
+- **Phase 5 (Patch Generation & Safe Application):** `PatchEligibilityService` gates generation/approval/apply using Phase 4 records (refusing `BLOCK` and hard-safety flags entirely). `PatchGenerationAgent` (`patch_gen_v1`) returns localized `PatchEditBlock`s; `validator.py` and `diff_service.py` deterministically apply edits, verify `ast.parse` and safety patterns, and compute `unified_diff`. `PatchService` enforces the patch state machine, SHA-256 staleness, unsaved-buffer protection, and atomic `tempfile` + `os.fsync` + `os.replace` writes.
+
+## Renumbered Roadmap
+- **Phase 6:** Unit Test Generation *(gated by Phase 4/5 approvals)*
+- **Phase 7:** Test Execution & Validation Loop
+- **Phase 8:** Evidence-Based Commit Gate & CI Enforcement

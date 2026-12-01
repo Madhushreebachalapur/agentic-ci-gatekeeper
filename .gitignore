@@ -18,3 +18,15 @@ data/
 
 # TypeScript build cache
 *.tsbuildinfo
+
+# Additional safety exclusions
+.env.*
+!.env.example
+*.log
+logs/
+*.pem
+*.key
+secrets/
+.coverage
+htmlcov/
+coverage.xml

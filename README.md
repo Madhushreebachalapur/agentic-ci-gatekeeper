@@ -1,9 +1,11 @@
 # Agentic CI Gatekeeper IDE
 
-A browser-based, VS Code-inspired IDE featuring a multi-agent AI pipeline for contextual logic bug detection. It inspects local repositories, detects Git and IDE-session changes, extracts Python structural context via `ast`, maps cross-file relationships, and uses collaborative AI agents (Context Agent, Logic Analysis Agent, and independent Finding Reviewer Agent) to detect real defects before code reaches CI.
+A browser-based, VS Code-inspired IDE featuring a multi-agent AI pipeline for contextual logic bug detection, deterministic risk classification, and Human-in-the-Loop (HITL) approval workflows. It inspects local repositories, detects Git and IDE-session changes, extracts Python structural context via `ast`, maps cross-file relationships, and uses collaborative AI agents (Context Agent, Logic Analysis Agent, and independent Finding Reviewer Agent) followed by deterministic safety policy engines to triage and govern findings before code reaches CI.
 
-**Current Scope:** **Phase 3 — Multi-Agent AI Orchestration + Contextual Logic Bug Detection.**
-Analysis is strictly **READ-ONLY** with respect to the developer's project. Code correction, test execution, risk approval, and commit-gate decisions arrive in Phases 4–8.
+**Current Scope:** **Phase 6 MVP — End-to-End Pipeline (Unit Test Generation, Safe Execution, Post-Patch Validation & Deterministic Commit Gate).**
+- Full flow: `Analyze -> Finding -> Risk -> Approve Finding -> Generate Patch -> Review Diff -> Approve Patch -> Apply -> Generate Tests -> Approve/Apply Tests -> Run Tests -> Validation Result -> Commit Gate`.
+- **Execution Safety Caveat:** Pytest runs in an isolated temp copy (excluding `.git`, `.env*`, venvs) with a scrubbed environment and allowlisted args—**this is not a true OS/container sandbox**; use a container for untrusted code.
+- **MVP Limitations:** Post-patch-only validation (pre-patch comparison not implemented), no CLI/CI runner, and no human sign-off override workflow for `REQUIRES_HUMAN_REVIEW`. Never commits, stages, or pushes.
 
 ---
 
@@ -11,163 +13,151 @@ Analysis is strictly **READ-ONLY** with respect to the developer's project. Code
 
 - **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Monaco Editor (`@monaco-editor/react`), Lucide Icons
 - **Backend:** Python 3.14, FastAPI, Pydantic v2, Uvicorn, WebSockets, Python `ast`, OpenAI Python SDK (`openai==1.90.0`)
-- **Database:** SQLite (`projects`, `app_state`, `analysis_runs`, `analysis_findings`)
+- **Database:** SQLite (`projects`, `app_state`, `analysis_runs`, `analysis_findings`, `risk_assessments`, `approval_decisions`, `audit_trail`, `patches`, `test_proposals`, `validation_runs`, `commit_gates`)
 - **Tooling:** Git CLI (read-only), Pytest, Ruff
 
 ---
 
-## Prerequisites
+## Architecture Overview (Phases 1–4)
 
-- **Python:** 3.12+ (verified on Python 3.14.0)
-- **Node.js & npm:** Node 20+ / npm 10+ (verified on Node v22.20.0, npm 10.9.3)
-- **Git:** Installed and available on `PATH` (optional — IDE degrades gracefully for non-Git directories)
-- **OpenAI API Key (Optional for live LLM calls):** If unconfigured, the app falls back to honest warning states; automated test suites run without network access using `MockLLMProvider`.
+```mermaid
+flowchart TD
+    subgraph UI ["Frontend (React + Vite + Monaco)"]
+        TopBar["TopBar (Scope Selector & Run Button)"]
+        Monaco["Monaco Editor"]
+        FindingsPanel["Findings Panel (Risk Badges & HITL Actions)"]
+        AuditDrawer["Audit Trail Drawer"]
+    end
 
----
+    subgraph Backend ["FastAPI Backend Services"]
+        ContextEng["Phase 2: Context Engine (AST & Change Detection)"]
+        Orchestrator["Phase 3: Multi-Agent Orchestrator"]
+        RiskEngine["Phase 4: Risk Classification Engine (Deterministic)"]
+        PolicyEngine["Phase 4: Policy Decision Engine (Deterministic)"]
+        ApprovalService["Phase 4: HITL Approval Service (State Machine)"]
+        AuditService["Phase 4: Append-Only Audit Trail"]
+        DB[(SQLite DB)]
+    end
 
-## Installation & Environment Setup
-
-1. **Configure Environment Variables:**
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-   To enable live AI analysis, set your OpenAI API key in `.env`:
-   ```ini
-   LLM_PROVIDER=openai
-   LLM_MODEL=gpt-4o-mini
-   OPENAI_API_KEY=sk-...
-   ```
-   > API keys are server-side environment variables only and are never exposed to the frontend, logged, or returned in responses.
-
-2. **Backend Setup:**
-   ```powershell
-   cd backend
-   python -m venv .venv
-   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-   ```
-
-3. **Frontend Setup:**
-   ```powershell
-   cd frontend
-   npm install
-   ```
-
----
-
-## Running the Application
-
-Start both servers in separate terminals from `agentic-ci-gatekeeper/`:
-
-1. **Start Backend (FastAPI on `127.0.0.1:8000`):**
-   ```powershell
-   cd backend
-   .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-   ```
-
-2. **Start Frontend (Vite on `127.0.0.1:5173`):**
-   ```powershell
-   cd frontend
-   npm run dev
-   ```
-
-3. Open `http://127.0.0.1:5173/` in your browser.
+    TopBar -->|POST /analysis/run| Orchestrator
+    Orchestrator --> ContextEng
+    ContextEng -->|ContextPack v2.0.0| Orchestrator
+    Orchestrator -->|Findings| RiskEngine
+    RiskEngine -->|RiskAssessment| PolicyEngine
+    PolicyEngine -->|PolicyDecision| ApprovalService
+    ApprovalService --> DB
+    ApprovalService --> AuditService
+    AuditService --> DB
+    FindingsPanel -->|POST /finding/{id}/decision| ApprovalService
+    ApprovalService -->|WS broadcast| FindingsPanel
+    AuditDrawer -->|GET /analysis/audit| AuditService
+```
 
 ---
 
-## Phase 3 Features
+## Phase 4: Risk Scoring & Policy Engine
 
-### 1. Multi-Agent AI Pipeline
-- **Agent 1: Repository Context Agent (Deterministic):** Reuses the Phase 2 context engine to package targeted source code, import graphs, callers, dependencies, and test topology into `ContextPack v2.0.0` payloads with token estimation and scope caps.
-- **Agent 2: Logic Analysis Agent (LLM):** Consumes context packages, reasons about behavioral invariants, off-by-one errors, operator flaws, edge cases, and contradictions with callers or tests. Requires concrete cited evidence.
-- **Agent 3: Finding Reviewer Agent (Independent LLM):** Receives candidate findings and evaluates them against raw source code without seeing the Logic Agent's chain-of-thought. Confirms, refines, or rejects findings to prevent hallucinations.
-- **Deterministic Line Verifier:** Validates quoted snippets against actual on-disk file bytes to ensure cited line numbers are verified and accurate.
+### 1. Risk Scoring Model (0–100 Additive Points)
+Scoring rules are versioned (`risk_rules_v1.0`) and completely deterministic:
+- **LOW:** 0 – 24
+- **MEDIUM:** 25 – 49
+- **HIGH:** 50 – 74
+- **CRITICAL:** 75 – 100
 
-### 2. Live WebSocket Streaming & Findings UI
-- Real-time stage progress (`analysis_started`, `agent_started`, `agent_completed`, `finding_accepted`, `finding_rejected`, `analysis_completed`).
-- Dedicated **Findings Panel** with severity badges (Critical, High, Medium, Low, Informational), confidence ratings, line jump triggers, expandable evidence snippets, and reviewer verdicts.
-- Toggleable accordion for findings rejected by the independent Reviewer.
-- Clear, honest empty states ("No issues detected in analyzed scope" with explicit disclaimer that no tool guarantees bug-free code).
+| Factor | Weight / Max Points | Deterministic Detection Evidence |
+|---|---|---|
+| **Base Severity** | 0 to 30 pts | Informational (0), Low (8), Medium (16), High (24), Critical (30) |
+| **Verification & Confidence** | -10 to +10 pts | Confirmed+High (+10), Plausible (+4), Speculative (-6), Inconclusive (-8), Unverified Line (-10) |
+| **Scope of Impact** | 0 to 15 pts | Caller / dependent count from Relationship Analyzer (0 / 5 / 10 / 15) |
+| **Sensitive Areas** | +25 pts | Keyword match in path/symbol: `auth`, `password`, `secret`, `token`, `session`, `payment` |
+| **Database & Infrastructure** | +25 pts | Regex on SQL DDL (`CREATE/DROP TABLE`), migrations (`alembic`), or paths (`Dockerfile`, CI workflows) |
+| **Destructive Operations** | +30 pts | Unfiltered `DELETE FROM`, `DROP TABLE`, `shutil.rmtree`, `--force` flags |
+| **Public Interface Impact** | +10 pts | Public symbol with callers outside the defining file |
+| **Critical Business Logic** | +10 pts | Path/symbol match: `checkout`, `billing`, `transfer`, `refund`, `gatekeeper` |
 
-### 3. Security & Safety
-- **Strictly READ-ONLY:** Analysis never modifies project files, applies patches, or executes target code (enforced and tested via SHA-256 integrity checks).
-- **Prompt-Injection Resistance:** Untrusted repository code and comments are enclosed in strict delimiters (`=== BEGIN UNTRUSTED REPOSITORY CONTENT ===`) with explicit policy boundaries preventing embedded code directives from hijacking agents.
+### 2. Policy Matrix & Non-Overridable Hard Safety Rules
+Every finding produces a deterministic `PolicyOutcome`:
+- `ALLOW_AUTO_FIX`: Eligible for automated fix in a future phase (LOW risk, reviewer confirmed, line-verified, no sensitive/DB/destructive flags). *Note: No code is modified in Phase 4.*
+- `REQUIRE_REVIEW`: Unverified, speculative, low confidence, or MEDIUM risk findings.
+- `REQUIRE_APPROVAL`: HIGH risk, or sensitive area, DB schema, infrastructure, or public API flags.
+- `BLOCK`: Hard safety rule triggered by CRITICAL risk or destructive operations.
 
----
-
-## Phase 2 Features
-
-### 1. Change Detection Engine & Analysis Scopes
-- **Git Status Classification (Read-Only):** Detects `modified`, `staged`, `unstaged`, `untracked`, `deleted`, and `renamed` files, plus changed line ranges parsed from `git diff -U0`.
-- **IDE Session Tracking:** Merges unsaved editor buffers (`unsaved_in_ide`) with on-disk Git changes.
-- **Non-Git Fallback:** Tracks IDE unsaved edits only and explicitly surfaces which Git capabilities are unavailable.
-- **Four Real Scopes:** `Current File`, `Modified Files`, `Staged Files`, and `Entire Project` — selectable in the top bar and evaluated on explicit scan/save/refresh (never per keystroke).
-
-### 2. Repository Scanner & Security Exclusions
-- Honors root and nested `.gitignore` rules plus configurable default exclusions (`.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `coverage`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, etc.).
-- **Sensitive-File Protection:** Never reads `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*credentials*`, `*secret*`, `*token*`, `id_rsa*`, `.npmrc`, or `.pypirc` into source caches or context packs.
-- Skips binary and oversized files (`MAX_SCAN_FILE_BYTES`, default 512 KiB), detects languages, package manifests (`pyproject.toml`, `requirements*.txt`, `package.json`), configs, test files/directories, Python version hints, and frameworks.
-- Never executes scanned code and preserves strict Phase 1 project-root path traversal & symlink-escape checks.
-
-### 3. Code Structure & Relationship Analysis (Python `ast`)
-- **Supported Language:** Python (via stdlib `ast`). Non-Python languages (JS/TS/etc.) are indexed as files and reported honestly as unsupported for structural AST parsing in Phase 2 behind the `LanguageAnalyzer` interface.
-- **Extracted Structure:** Top-level functions, async functions, classes, methods, nested functions, parameters (with annotations and default flags), return annotations, docstrings, decorators, imports, globals, and start/end line ranges. Syntax errors are captured per file without crashing the scan.
-- **Relationships:** Resolves intra-repository imports, same-file and cross-file function/method calls, callers, dependencies, related class members, and related test functions/files — while explicitly listing unresolved, dynamic, or un-inferred calls in `unresolved_references`.
-
-### 4. Context Retrieval & Versioned Context Pack (`v2.0.0`)
-- Relevance-ranked selection with item/character caps (`CONTEXT_PACK_MAX_ITEMS`, `CONTEXT_PACK_MAX_CHARS`).
-- Every context item includes `file_path`, `context_type`, `symbol_name`, `line_range`, `relationship`, and **`why_included`**.
-- `ContextPack` bundles target source/symbol, related context items, project metadata, Git change/diff info, limitations/unresolved references, and truncation metadata.
-
-### 5. Frontend Phase 2 Views
-- **Top Bar:** Scope selector (`Current File`, `Modified Files`, `Staged Files`, `Entire Project`) + `Scan Context` action.
-- **Git / Changes Sidebar:** Unsaved IDE files, Git staged/modified/untracked/deleted/renamed lists, read-only diff modal, and one-click Context Pack build.
-- **Agents Tab:** Live `Repository Context` agent status (`Idle` / `Scanning` / `Analyzing` / `Completed` / `Failed`) updated via `/ws/status`; Stages 2–7 remain `"Not implemented"`.
-- **Context Tab:** Repository scan metrics, languages, dependencies, discovered tests, security exclusions, syntax errors, and limitations.
-- **Symbols Tab (Function Explorer):** File imports, symbols, signatures, callers, dependencies, related tests, jump-to-line in Monaco, and one-click symbol Context Pack generation.
-- **Pack Tab (Context Viewer):** Structured inspection of every `ContextItem` (`why_included`, snippet, line range), change metadata, limitations, and raw JSON toggle.
+> **Hard Safety Non-Overridable Rule:**
+> If a finding has outcome `BLOCK` (or flags `destructive_operation`), it can **never** be approved for auto-fix or overridden. The backend API strictly returns HTTP 403 `POLICY_BLOCKED_DECISION` and logs the blocked override attempt in the audit trail.
 
 ---
 
-## Phase 2 API Endpoints
+## Phase 4: HITL Approval State Machine
 
-All endpoints are prefixed with `/api/v1` (unless noted) and strictly scoped to the active project root:
-
-- `POST /context/scan` — Trigger (or deduplicate) background repository scan (`?sync=true` optional)
-- `GET /context/scan/status` — Current scan job status & progress
-- `GET /context/summary` — Repository scan summary (`RepoScanSummary`)
-- `GET /context/changes` & `POST /context/changes` — Change detection & scope resolution (supports `unsaved_paths`)
-- `GET /context/structure?path=...` — AST structure for a file
-- `GET /context/symbols?path=...` — Extracted symbols (file or full repo)
-- `GET /context/symbol-detail?path=...&symbol=...` — Symbol metadata, source snippet, callers, dependencies, related tests
-- `GET /context/relationships?path=...&symbol=...` — File/symbol relationship graph & unresolved calls
-- `POST /context/retrieve` — Ranked context items with `why_included`
-- `POST /context/pack` — Build full versioned `ContextPack` (`schema_version: "2.0.0"`)
-- `GET /agents/status` — Live `repository_context` stage status + Phase 3–8 placeholders
-- `WS /ws/status` — Real-time `agent_stage_update` progress & connection heartbeats
-
----
-
-## Reproducing the Phase 2 Demo (`samples/demo_calculator/`)
-
-A standalone sample Git repository is included at `samples/demo_calculator/` (`calculator.py`, `main.py`, `tests/test_calculator.py`, `pyproject.toml`):
-
-1. Start the backend and frontend servers and open `http://127.0.0.1:5173/`.
-2. Click **Open Project** and select `agentic-ci-gatekeeper/samples/demo_calculator`.
-3. Click **Scan Context** in the top bar (watch `Repository Context` transition through live states in **Agents**, then inspect counts in **Context**).
-4. Open `calculator.py` in the Explorer, edit `subtract(a, b)` (e.g. add a comment or adjust expression), and save with `Ctrl/Cmd + S`.
-5. Switch to the **Git** sidebar tab to confirm `calculator.py` is listed as `modified`.
-6. Open the **Symbols** tab with `calculator.py` active:
-   - Select `subtract` -> **Callers (0)** and **Related Tests (0)** are reported honestly; click **Context Pack** to inspect its pack and limitations.
-   - Select `calculate_total` -> **Callers** surfaces `main.py::main`, **Dependencies** surfaces `calculator.py::add`, and **Related Tests** surfaces `tests/test_calculator.py::test_calculate_total`; click **Context Pack** to see each item and why it was included.
+```
+      +-------------+
+      |   PENDING   |
+      +------+------+
+             |
+     +-------+-------+--------------------+
+     |               |                    |
+     v               v                    v
++----------+   +----------+     +-------------------+
+| APPROVED |   | REJECTED |     | CHANGES_REQUESTED |
++----------+   +----------+     +---------+---------+
+ (terminal)     (terminal)                |
+                                          |
+                         +----------------+----------------+
+                         |                                 |
+                         v                                 v
+                   +----------+                      +----------+
+                   | APPROVED |                      | REJECTED |
+                   +----------+                      +----------+
+                    (terminal)                        (terminal)
+```
+- Non-approvable states: `BLOCKED` (hard policy block), `NOT_APPLICABLE` (`ALLOW_AUTO_FIX`), and `STALE` (finding superseded by a newer run).
+- Idempotency: Re-submitting an identical terminal decision returns the existing record cleanly without error.
+- Staleness: New analysis runs compute a SHA-256 fingerprint (`file_path::symbol::category::evidence`). Prior matching decisions are marked `STALE` and locked against further modification.
 
 ---
 
-## Known Limitations (Phase 2)
+## Phase 4 API Endpoints
 
-- Structural AST extraction currently supports **Python only**; other languages are indexed as files and reported as unsupported for AST parsing.
-- Dynamic Python calls (`getattr`, callbacks, un-typed chained attribute calls like `obj.foo().bar()`) cannot be resolved statically and are reported explicitly under `unresolved_references`.
-- No AI/LLM analysis, automated bug detection, patching, or commit gate decisions exist yet.
+All endpoints are prefixed with `/api/v1` and strictly scoped to the active project:
+- `GET /analysis/run/{run_id}/risk-summary` — Get high-level risk and approval summary (`RunApprovalSummary`)
+- `GET /analysis/finding/{finding_id}/risk` — Get detailed `RiskAssessment`, `PolicyDecision`, and `ApprovalRecord`
+- `POST /analysis/finding/{finding_id}/decision` — Submit decision (`APPROVE`, `REJECT`, `REQUEST_CHANGES` with comment)
+- `GET /analysis/audit` — Paginated append-only audit trail (`?run_id=...&finding_id=...&limit=50&offset=0`)
 
-## What Phase 3 Will Implement
+---
 
-- **Multi-Agent Orchestration & Contextual Logic Bug Detection:** Wire a real LangGraph-style orchestrator and `BaseLLMProvider` implementation consuming `ContextPack` v2.0.0 payloads to detect contextual logic flaws, edge-case regressions, and invariant violations, streaming findings into the **AI Agents** and **Problems** panels.
+## Phase 5: Patch Generation, Diff Review & Safe Application
+
+- **Eligibility Gate:** Server-side `PatchEligibilityService` enforces reviewer verification, non-staleness, absence of `BLOCK` / hard-safety flags, and prior finding approval when required by policy.
+- **Localized Edit Generation & Deterministic Diff:** `PatchGenerationAgent` (`patch_gen_v1`) produces localized `PatchEditBlock`s; deterministic code applies edits, checks `ast.parse` and Phase 4 safety patterns, preserves CRLF/LF, and builds the `difflib.unified_diff`.
+- **Separate Approval & Atomic Apply:** `PatchService` enforces `PENDING_REVIEW -> APPROVED -> APPLIED` (or `REJECTED` / `STALE`), verifies SHA-256 file hashes and unsaved IDE buffers, and writes atomically via `tempfile` + `os.fsync()` + `os.replace()`.
+- **Phase 5 API Endpoints (`/api/v1`):**
+  - `POST /analysis/finding/{finding_id}/patch` — Generate & validate patch proposal
+  - `GET /analysis/patch/{patch_id}` & `GET /analysis/patches` — Inspect or list patches
+  - `GET /analysis/patch/{patch_id}/diff` — Retrieve unified diff and original/proposed code
+  - `POST /analysis/patch/{patch_id}/approve` & `POST /analysis/patch/{patch_id}/reject` — Record patch decision
+  - `POST /analysis/patch/{patch_id}/apply` — Atomically apply approved, non-stale patch
+
+---
+
+## Roadmap (Renumbered)
+
+- **Phase 1:** Core IDE Foundation (React/TS/Monaco, FastAPI, SQLite, WebSocket) ✅
+- **Phase 2:** AST Context Engine & Change Detection (`ContextPack v2.0.0`) ✅
+- **Phase 3:** Multi-Agent AI Orchestration (Context, Logic Analysis, Finding Reviewer) ✅
+- **Phase 4:** Risk-Based Decision Engine & Human-in-the-Loop Approvals ✅
+- **Phase 5:** Patch Generation, Diff Review & Safe Application ✅
+- **Phase 6 MVP:** Unit Test Generation, Safe Execution, Post-Patch Validation & Commit Gate ✅
+- **Future (6B+):** Pre-patch reproduction comparison, human sign-off workflow, CLI/CI gate runner
+
+---
+
+## Manual Demo Script (Sample `subtract` Bug Copy)
+
+1. Copy `samples/demo_calculator/` to a temporary folder (never run against the IDE's own source) and add a buggy `subtract(a, b): return a - b - 1` function if not present.
+2. Start backend (`uvicorn app.main:app --port 8000`) and frontend (`npm run dev --port 5173`), then open the copied folder via **Open Project**.
+3. Switch to **Findings**, select scope **Entire Project**, and click **Analyze**.
+4. Expand the `subtract` finding -> **Approve** finding (if `REQUIRE_REVIEW`/`REQUIRE_APPROVAL`) -> click **Generate Fix** -> review diff in Monaco -> **Approve Patch** -> **Apply Approved Patch**.
+5. Click **Generate Tests** -> inspect AST scan & test intents -> **Approve Tests** -> **Apply Approved Tests**.
+6. Click **Validate** (or open the bottom **Tests** tab and click **Run Validation**) -> confirm `PASS`.
+7. Click **Evaluate Commit Gate** -> confirm `READY` (or edit `calculator.py` and re-evaluate to see the gate flip to `BLOCKED` due to stale validation evidence).

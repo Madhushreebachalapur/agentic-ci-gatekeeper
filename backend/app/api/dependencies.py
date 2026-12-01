@@ -9,6 +9,8 @@ from fastapi import Request
 from app.agents.context_agent import RepositoryContextAgent
 from app.agents.logic_agent import LogicAnalysisAgent
 from app.agents.orchestrator import Phase3Orchestrator
+from app.agents.patch_agent import PatchGenerationAgent
+from app.agents.test_agent import TestGenerationAgent
 from app.ai_boundary.llm_provider import BaseLLMProvider, create_llm_provider
 from app.config.settings import Settings
 from app.context_engine.change_detection import ChangeDetectionService
@@ -18,11 +20,21 @@ from app.context_engine.coordinator import RepositoryContextCoordinator, WsManag
 from app.context_engine.relationship_analyzer import RelationshipAnalyzer
 from app.context_engine.scanner import RepoScannerService
 from app.git_integration.git_service import GitService
+from app.patch_engine.eligibility import PatchEligibilityService
+from app.risk_engine.policy_engine import PolicyEngine
+from app.risk_engine.risk_scorer import RiskScoringEngine
 from app.services.analysis_service import AnalysisService
+from app.services.approval_service import ApprovalService
+from app.services.audit_service import AuditService
 from app.services.database import DatabaseService
 from app.services.file_service import FileService
+from app.services.gate_service import CommitGateService
+from app.services.patch_service import PatchService
 from app.services.project_service import ProjectService
 from app.services.terminal_service import TerminalService
+from app.services.test_service import TestProposalService
+from app.test_engine.executor import IsolatedPytestExecutor
+from app.test_engine.validation_engine import ValidationEngine
 
 
 @dataclass
@@ -45,6 +57,18 @@ class ServiceContainer:
     logic_agent: LogicAnalysisAgent
     orchestrator: Phase3Orchestrator
     analysis_service: AnalysisService
+    risk_scorer: RiskScoringEngine
+    policy_engine: PolicyEngine
+    audit_service: AuditService
+    approval_service: ApprovalService
+    patch_eligibility: PatchEligibilityService
+    patch_agent: PatchGenerationAgent
+    patch_service: PatchService
+    test_agent: TestGenerationAgent
+    test_service: TestProposalService
+    pytest_executor: IsolatedPytestExecutor
+    validation_engine: ValidationEngine
+    gate_service: CommitGateService
 
 
 def build_service_container(settings: Settings) -> ServiceContainer:
@@ -73,6 +97,21 @@ def build_service_container(settings: Settings) -> ServiceContainer:
         ws_manager=ws_manager,
     )
 
+    # Phase 4 Risk, Policy, HITL Approval, & Audit
+    risk_scorer = RiskScoringEngine(
+        settings=settings,
+        relationship_analyzer=relationship_analyzer,
+    )
+    policy_engine = PolicyEngine()
+    audit_service = AuditService(db=db)
+    approval_service = ApprovalService(
+        settings=settings,
+        db=db,
+        risk_scorer=risk_scorer,
+        policy_engine=policy_engine,
+        audit_service=audit_service,
+    )
+
     # Phase 3 AI multi-agent boundary
     llm_provider = create_llm_provider(settings)
     context_agent = RepositoryContextAgent(
@@ -86,12 +125,47 @@ def build_service_container(settings: Settings) -> ServiceContainer:
         logic_agent=logic_agent,
         db=db,
         ws_manager=ws_manager,
+        approval_service=approval_service,
     )
     analysis_service = AnalysisService(
         orchestrator=orchestrator,
         llm_provider=llm_provider,
         db=db,
         settings=settings,
+    )
+
+    # Phase 5 Patch Generation, Eligibility, Validation & Safe Application
+    patch_eligibility = PatchEligibilityService()
+    patch_agent = PatchGenerationAgent(provider=llm_provider, settings=settings)
+    patch_service = PatchService(
+        settings=settings,
+        db=db,
+        eligibility_service=patch_eligibility,
+        patch_agent=patch_agent,
+        risk_scorer=risk_scorer,
+        policy_engine=policy_engine,
+        audit_service=audit_service,
+    )
+
+    # Phase 6A Unit Test Generation, Safe Execution, Validation & Commit Gate
+    test_agent = TestGenerationAgent(provider=llm_provider, settings=settings)
+    test_service = TestProposalService(
+        settings=settings,
+        db=db,
+        test_agent=test_agent,
+        audit_service=audit_service,
+    )
+    pytest_executor = IsolatedPytestExecutor(settings=settings)
+    validation_engine = ValidationEngine(
+        settings=settings,
+        db=db,
+        executor=pytest_executor,
+        audit_service=audit_service,
+    )
+    gate_service = CommitGateService(
+        settings=settings,
+        db=db,
+        audit_service=audit_service,
     )
 
     return ServiceContainer(
@@ -113,6 +187,18 @@ def build_service_container(settings: Settings) -> ServiceContainer:
         logic_agent=logic_agent,
         orchestrator=orchestrator,
         analysis_service=analysis_service,
+        risk_scorer=risk_scorer,
+        policy_engine=policy_engine,
+        audit_service=audit_service,
+        approval_service=approval_service,
+        patch_eligibility=patch_eligibility,
+        patch_agent=patch_agent,
+        patch_service=patch_service,
+        test_agent=test_agent,
+        test_service=test_service,
+        pytest_executor=pytest_executor,
+        validation_engine=validation_engine,
+        gate_service=gate_service,
     )
 
 

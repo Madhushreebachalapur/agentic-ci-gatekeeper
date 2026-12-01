@@ -12,6 +12,7 @@ from pathlib import Path
 from app.config.settings import Settings
 from app.context_engine.context_pack import ContextPackBuilder
 from app.context_engine.coordinator import RepositoryContextCoordinator
+from app.context_engine.scanner import ScanArtifact
 from app.models.context_schemas import AnalysisScope, ContextPack
 from app.models.finding_schemas import AnalysisCostEstimate
 
@@ -25,6 +26,7 @@ class ContextReport:
     formatted_pack_text: str
     target_summary: str
     changed_lines_summary: str
+    artifact: ScanArtifact | None = None
 
 
 class RepositoryContextAgent:
@@ -134,4 +136,5 @@ class RepositoryContextAgent:
             formatted_pack_text=formatted_pack_text,
             target_summary=target_summary,
             changed_lines_summary=changed_lines_summary,
+            artifact=artifact,
         )

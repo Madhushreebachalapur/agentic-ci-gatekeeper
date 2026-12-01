@@ -8,6 +8,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.models.risk_schemas import (
+    ApprovalRecord,
+    PolicyDecision,
+    RiskAssessment,
+    RunApprovalSummary,
+)
+
 # ---------------------------------------------------------------------------
 # Finding domain types
 # ---------------------------------------------------------------------------
@@ -73,6 +80,11 @@ class Finding(BaseModel):
     suggested_fix_description: str = ""
     review_status: ReviewVerdict | None = None
     reviewer_notes: str = ""
+    # Phase 4 Risk & HITL fields
+    fingerprint: str | None = None
+    risk_assessment: RiskAssessment | None = None
+    policy_decision: PolicyDecision | None = None
+    approval_record: ApprovalRecord | None = None
 
 
 class RawFinding(BaseModel):
@@ -184,3 +196,4 @@ class AnalysisRunResponse(BaseModel):
     errors: list[str] = Field(default_factory=list)
     cost_estimate: AnalysisCostEstimate | None = None
     provider_unconfigured: bool = False
+    run_approval_summary: RunApprovalSummary | None = None

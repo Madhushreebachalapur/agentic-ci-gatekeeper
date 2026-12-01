@@ -21,16 +21,16 @@ async def status_websocket(websocket: WebSocket) -> None:
     provider_name = container.llm_provider.provider_name
 
     msg = (
-        f"Phase 3 Multi-Agent Logic Analysis available ({provider_name})."
+        f"Phase 6 MVP active: Test Generation, Validation & Commit Gate ({provider_name})."
         if provider_configured
-        else "Phase 3 active. LLM provider is unconfigured."
+        else "Phase 6 active. LLM provider is unconfigured."
     )
 
     try:
         await websocket.send_json(
             {
                 "type": "connection_status",
-                "phase": 3,
+                "phase": 6,
                 "backend_connected": True,
                 "agent_system_connected": False,
                 "message": msg,
@@ -45,7 +45,7 @@ async def status_websocket(websocket: WebSocket) -> None:
                 await websocket.send_json(
                     {
                         "type": "pong",
-                        "phase": 3,
+                        "phase": 4,
                         "agent_system_connected": False,
                         "timestamp": datetime.now(UTC).isoformat(),
                     }

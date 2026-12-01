@@ -145,8 +145,12 @@ class AnalysisService:
 
     def get_run(self, run_id: str) -> dict | None:
         if run_id in self._running_runs:
-            return self._running_runs[run_id].model_dump()
-        return self.db.get_analysis_run(run_id)
+            data = self._running_runs[run_id].model_dump()
+        else:
+            data = self.db.get_analysis_run(run_id)
+        if data and self.orchestrator.approval_service is not None:
+            return self.orchestrator.approval_service.enrich_run_dict(data)
+        return data
 
     def list_runs(self, project_root: str, limit: int = 10) -> list[dict]:
         return self.db.list_analysis_runs(project_root, limit)

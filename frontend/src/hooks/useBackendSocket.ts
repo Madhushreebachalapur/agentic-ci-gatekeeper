@@ -25,6 +25,15 @@ export interface WsStatusPayload {
   line_start?: number | null;
   reason?: string;
   findings_count?: number;
+  decision?: string;
+  reviewer_identity?: string;
+  patch_id?: string;
+  test_proposal_id?: string;
+  target_test_file?: string;
+  validation_id?: string;
+  gate_id?: string;
+  outcome?: string;
+  summary?: Record<string, unknown>;
 }
 
 export function useBackendSocket(
